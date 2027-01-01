@@ -135,7 +135,7 @@ class ParticlePool {
 }
 
 export class Effects {
-  constructor(scene, camera, renderer) {
+  constructor(scene, camera, renderer, opts = {}) {
     this.scene = scene;
     this.camera = camera;
     this.renderer = renderer;
@@ -143,16 +143,35 @@ export class Effects {
     this.shake = 0;
     this.elapsed = 0;
 
-    this.composer = new EffectComposer(renderer);
-    this.renderPass = new RenderPass(scene, camera);
-    this.composer.addPass(this.renderPass);
-    this.bloom = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight), 0.62, 0.55, 0.78
-    );
-    this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
-    this.grade = new ShaderPass(GradeShader);
-    this.composer.addPass(this.grade);
+    // Detect whether float render targets (needed by the bloom composer) actually work.
+    // Many mobile GPUs report a context but render black through the composer —
+    // in that case we always use the plain renderer path.
+    let composerOK = true;
+    try {
+      const gl = renderer.getContext();
+      const isGL2 = renderer.capabilities.isWebGL2;
+      if (isGL2) {
+        composerOK = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+      } else {
+        composerOK = !!(gl.getExtension('OES_texture_half_float') && gl.getExtension('EXT_color_buffer_half_float'));
+      }
+    } catch { composerOK = false; }
+    this.composerOK = composerOK && !opts.lite;
+
+    if (this.composerOK) {
+      this.composer = new EffectComposer(renderer);
+      this.renderPass = new RenderPass(scene, camera);
+      this.composer.addPass(this.renderPass);
+      this.bloom = new UnrealBloomPass(
+        new THREE.Vector2(window.innerWidth, window.innerHeight), 0.62, 0.55, 0.78
+      );
+      this.composer.addPass(this.bloom);
+      this.composer.addPass(new OutputPass());
+      this.grade = new ShaderPass(GradeShader);
+      this.composer.addPass(this.grade);
+    } else {
+      this.quality = 'medium';
+    }
 
     this.smoke = new ParticlePool(scene, 420, false);
     this.fire = new ParticlePool(scene, 420, true);
@@ -179,11 +198,13 @@ export class Effects {
 
   setQuality(q) {
     this.quality = q;
+    if (!this.composerOK) return;
     this.bloom.enabled = q !== 'low';
     this.bloom.strength = q === 'high' ? 0.62 : 0.42;
   }
 
   resize(w, h) {
+    if (!this.composerOK) return;
     this.composer.setSize(w, h);
     this.bloom.setSize(w, h);
   }
@@ -309,7 +330,7 @@ export class Effects {
   }
 
   render() {
-    if (this.quality === 'low') this.renderer.render(this.scene, this.camera);
+    if (!this.composerOK || this.quality === 'low') this.renderer.render(this.scene, this.camera);
     else this.composer.render();
   }
 }

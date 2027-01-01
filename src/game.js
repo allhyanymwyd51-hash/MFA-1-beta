@@ -14,6 +14,7 @@ import { MissionManager } from './missions.js';
 import { Weather } from './weather.js';
 import { CityLife } from './life.js';
 import { Shops } from './shops.js';
+import { Helicopter, makeHelipad } from './heli.js';
 
 const SAVE_KEY = 'vice_horizon_save_v1';
 const CAMERA_MODES = [
@@ -26,7 +27,18 @@ const CAMERA_MODES = [
 export class Game {
   constructor(canvas) {
     this.canvas = canvas;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.isMobile = matchMedia('(pointer: coarse)').matches || ('ontouchstart' in window && Math.min(window.innerWidth, window.innerHeight) < 820);
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: !this.isMobile,
+      powerPreference: this.isMobile ? 'default' : 'high-performance',
+    });
+    this.renderer.setClearColor(0x0a0d18, 1);
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.paused = true;
+      this.hud?.toast('⚠️ انقطع سياق WebGL — أعد فتح اللعبة', 'warn', 9000);
+    });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -43,11 +55,10 @@ export class Game {
     this.sky = new SkySystem(this.scene, this.renderer);
     this.ocean = new Ocean(this.scene);
     this.world = new World(this.scene, this.renderer, this.envMap);
-    this.effects = new Effects(this.scene, this.camera, this.renderer);
+    this.effects = new Effects(this.scene, this.camera, this.renderer, { lite: this.isMobile });
     this.audio = new AudioEngine();
     this.hud = new HUD();
     this.player = new Player(this.scene);
-    this.isMobile = matchMedia('(pointer: coarse)').matches;
     this.pedestrians = new Pedestrians(this.scene, this.world, this.isMobile ? 26 : 44);
     this.missions = new MissionManager(this);
     this.weather = new Weather(this.scene, this.sky, this.audio, this.world, { drops: this.isMobile ? 650 : 1300 });
@@ -76,6 +87,7 @@ export class Game {
     this.mouseDown = false;
     this.playerVehicle = null;
     this.lastTime = performance.now();
+    this.helis = [];
     this.gangDestroyed = 0;
     this.gangBeams = [];
     this._nearShop = null;
@@ -96,8 +108,10 @@ export class Game {
     this._bindInputs();
     this._bindUI();
     this.sky.onUpdate = (night) => {
-      this.effects.bloom.strength = (this.effects.quality === 'high' ? 0.34 : 0.22) + night * 0.42;
+      if (this.effects.bloom) this.effects.bloom.strength = (this.effects.quality === 'high' ? 0.34 : 0.22) + night * 0.42;
     };
+    // Night neon menu backdrop
+    this.sky.setTime(20.45);
     this.renderer.setPixelRatio(this._basePR);
     if (this.isMobile) this.setQuality('low');
     this.sky.update(0);
@@ -180,6 +194,24 @@ export class Game {
       if (this.world._insideBuilding(x, z, 2.2)) continue;
       const type = trafficTypes[Math.floor(rand(0, trafficTypes.length))];
       this._spawnVehicle(type, x, z, rand(0, Math.PI * 2));
+    }
+    this._spawnHelis();
+  }
+
+  _spawnHelis() {
+    const spots = [
+      { x: -150, z: 30, fallback: [[-150, 40], [-144, 55], [-156, 90]] },
+      { x: 272, z: -62, fallback: [[272, -50], [264, -76], [257, -46]] },
+    ];
+    for (const s of spots) {
+      let px = s.x, pz = s.z;
+      if (this.world._insideBuilding(px, pz, 6)) {
+        const alt = s.fallback.find(([fx, fz]) => !this.world._insideBuilding(fx, fz, 6));
+        if (!alt) continue;
+        px = alt[0]; pz = alt[1];
+      }
+      makeHelipad(this.scene, px, pz);
+      this.helis.push(new Helicopter(this.scene, px, pz, 0, this.envMap));
     }
   }
 
@@ -364,6 +396,7 @@ export class Game {
   start(loadSave) {
     this.audio.init();
     this.started = true;
+    this.introTimer = this.introTotal = 3.4;
     document.getElementById('title-screen').classList.remove('active');
     this.hud.show();
     if (loadSave) this.loadGame();
@@ -463,29 +496,44 @@ export class Game {
       this.exitVehicle();
       return;
     }
-    // Find closest vehicle within 4.2m
+    // Find closest vehicle within 4.2m (helicopters: 6.5m)
     let best = null, bestD = 4.2;
     for (const c of this.cars) {
       if (c.destroyed) continue;
       const d = Math.hypot(c.x - this.player.x, c.z - this.player.z);
       if (d < bestD) { bestD = d; best = c; }
     }
+    for (const h of this.helis) {
+      if (h.destroyed || h.y > 1.2) continue;
+      const d = Math.hypot(h.x - this.player.x, h.z - this.player.z);
+      if (d < 6.5 && (!best || d < bestD)) { bestD = d; best = h; }
+    }
     if (!best) return;
     // If it's a police car, hijacking raises heat
     if (best.driver === 'police') this.addCrime(30);
     best.driver = 'player';
-    if (best === this.starterCar || best.type === 'police') best.enableHeadlights(true);
     this.playerVehicle = best;
     this.player.inVehicle = best;
     this.player.syncVisible();
     this.cameraYaw = wrapAngle(best.heading + Math.PI);
-    this.audio.playDoor();
-    this.hud.toast(`${best.spec.name} · اضغط E للنزول`, 'info', 2200);
+    if (best.isHeli) {
+      best.engineOn = true;
+      this.hud.toast('🚁 VICE MAVERICK · SPACE صعود · SHIFT هبوط · E نزول عند الأرض', 'info', 4200);
+    } else {
+      if (best === this.starterCar || best.type === 'police') best.enableHeadlights(true);
+      this.audio.playDoor();
+      this.hud.toast(`${best.spec.name} · اضغط E للنزول`, 'info', 2200);
+    }
   }
 
   exitVehicle() {
     const v = this.playerVehicle;
     if (!v) return;
+    if (v.isHeli && v.y > 2.2) {
+      this.hud.toast('اهبط أولاً — استمر بضغط SHIFT حتى تلمس الأرض', 'warn', 2600);
+      return;
+    }
+    if (v.isHeli) v.engineOn = false;
     const pos = v.getExitWorld();
     this.player.setPosition(pos.x, pos.z);
     this.player.heading = v.heading;
@@ -789,7 +837,16 @@ export class Game {
     const mode = CAMERA_MODES[this.cameraMode];
     const target = new THREE.Vector3();
     let dist = mode.dist, height = mode.height;
-    if (v) {
+    if (v && v.isHeli) {
+      // helicopter: high pulled-back chase cam that rises with altitude
+      target.set(v.x, v.y + 1.7, v.z);
+      dist = 13 + v.y * 0.14;
+      height = 5.5 + v.y * 0.12;
+      if (this.mouseActive <= 0 && Math.abs(v.speed) > 2.5) {
+        const desired = wrapAngle(v.heading + Math.PI);
+        this.cameraYaw += wrapAngle(desired - this.cameraYaw) * clamp(dt * 2.0, 0, 1);
+      }
+    } else if (v) {
       target.set(v.x, 1.35, v.z);
       // auto-center behind car when moving and mouse idle
       if (this.mouseActive <= 0 && Math.abs(v.speed) > 2.5) {
@@ -878,6 +935,10 @@ export class Game {
   }
 
   _updatePrompt() {
+    if (this.playerVehicle?.isHeli) {
+      this.hud.setPrompt('<kbd>SPACE</kbd> صعود · <kbd>SHIFT</kbd> هبوط · <kbd>E</kbd> نزول عند الأرض');
+      return;
+    }
     // Service points (garage / ammu / hospital)
     const focus = this.playerVehicle || this.player;
     const shop = this.shops.at(focus.x, focus.z);
@@ -916,7 +977,16 @@ export class Game {
       if (d < bestD) { bestD = d; best = c; }
     }
     if (best) this.hud.setPrompt(`<kbd>E</kbd> ركوب ${best.spec.name}`);
+    else if (this._nearestHeli()) this.hud.setPrompt('<kbd>E</kbd> ركوب المروحية 🚁');
     else this.hud.setPrompt(null);
+  }
+
+  _nearestHeli() {
+    for (const h of this.helis) {
+      if (h.destroyed || h.y > 1.2) continue;
+      if (Math.hypot(h.x - this.player.x, h.z - this.player.z) < 6.5) return h;
+    }
+    return null;
   }
 
   _loop(now) {
@@ -968,13 +1038,22 @@ export class Game {
     // Player or vehicle update
     if (this.playerVehicle) {
       const v = this.playerVehicle;
-      const throttle = input.moveY;
-      const steer = -input.moveX; // A (left, moveX=-1) => steer +1 => left turn? heading += yawRate... check below
-      v.update(dt, {
-        throttle, steer,
-        handbrake: input.handbrake,
-        nitro: input.sprint,
-      }, this.world, this.effects, this.sky.nightFactor, this.audio);
+      if (v.isHeli) {
+        v.update(dt, {
+          throttle: input.moveY,
+          steer: input.moveX,
+          lift: input.handbrake,
+          descend: input.sprint,
+        }, this.world, this.effects, this.sky.nightFactor);
+      } else {
+        const throttle = input.moveY;
+        const steer = -input.moveX; // A (left, moveX=-1) => steer +1 => left turn? heading += yawRate... check below
+        v.update(dt, {
+          throttle, steer,
+          handbrake: input.handbrake,
+          nitro: input.sprint,
+        }, this.world, this.effects, this.sky.nightFactor, this.audio);
+      }
     } else {
       this.player.aiming = input.fire;
       this.player.update(dt, input, this.cameraYaw, this.world, this.effects);
@@ -1045,7 +1124,22 @@ export class Game {
       if (this.pendingNextMission <= 0) this.missions.startNext();
     } else this.missions.update(dt);
     this._updateWaypoint(dt);
-    this._updateCamera(dt);
+    // Cinematic intro swoop after starting a game
+    if (this.introTimer > 0) {
+      this.introTimer -= dt;
+      const t = clamp(1 - this.introTimer / (this.introTotal || 3.4), 0, 1);
+      const e = t * t * (3 - 2 * t);
+      const px = this.player.x, pz = this.player.z;
+      const high = new THREE.Vector3(px + 55, 100, pz + 70);
+      const low = new THREE.Vector3(
+        px + Math.sin(this.cameraYaw) * 5.2, 3.6, pz + Math.cos(this.cameraYaw) * 5.2
+      );
+      this.camera.position.lerpVectors(high, low, e);
+      this.camera.lookAt(px, 2 + (1 - e) * 26 * e, pz);
+      this.sky.mesh.position.copy(this.camera.position);
+    } else {
+      this._updateCamera(dt);
+    }
     this._updatePrompt();
 
     this.weather.update(dt, focus);
@@ -1059,7 +1153,7 @@ export class Game {
 
     const v = this.playerVehicle;
     const speedNorm = v ? Math.abs(v.speed) / v.spec.top : 0;
-    const drifting = v ? Math.abs(v.speed) > 8 && (this.keys.has('Space') || Math.abs(v.steer) > 0.7) : false;
+    const drifting = v && !v.isHeli ? Math.abs(v.speed) > 8 && (this.keys.has('Space') || Math.abs(v.steer) > 0.7) : false;
     this.effects.update(dt, speedNorm, 1 - this.player.health / 100);
     const sirenProx = this.wanted > 0 ? clamp(1 - nearestCop / 90, 0, 1) : 0;
     this.audio.update(dt, {

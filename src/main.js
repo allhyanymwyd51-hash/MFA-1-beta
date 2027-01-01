@@ -13,6 +13,15 @@ async function boot() {
   setProgress(12, 'تهيئة محرك الرسوم...');
   await new Promise((r) => setTimeout(r, 90));
   const canvas = document.getElementById('game-canvas');
+  // WebGL capability probe — show a clear Arabic message on unsupported devices
+  let glOK = false;
+  try {
+    glOK = !!(canvas.getContext('webgl2') || canvas.getContext('webgl') || canvas.getContext('experimental-webgl'));
+  } catch { glOK = false; }
+  if (!glOK) {
+    setProgress(100, '⚠️ جهازك لا يدعم WebGL — جرّب متصفح Chrome محدث أو جهاز آخر');
+    return;
+  }
   let game;
   try {
     game = new Game(canvas);
