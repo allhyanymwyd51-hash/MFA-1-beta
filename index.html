@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#12061f" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>VICE HORIZON — ليونيدا | عالم مفتوح</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+    <div id="app">
+    <canvas id="game-canvas"></canvas>
+    <div id="grade-overlay"></div>
+    <div id="dmg-vignette"></div>
+
+    <!-- ============ CINEMATIC TITLE SCREEN ============ -->
+    <div id="title-screen" class="screen">
+      <div class="title-bg-grid"></div>
+      <div class="title-glow"></div>
+      <div class="title-content">
+        <div class="title-kicker">LEONIDA · OPEN WORLD EXPERIENCE</div>
+        <h1 class="title-logo">
+          <span class="logo-vice">VICE</span>
+          <span class="logo-horizon">HORIZON</span>
+        </h1>
+        <p class="title-sub">شروق النيون، شوارع لا تنام، وقواعدك أنت.</p>
+        <div class="title-buttons">
+          <button id="btn-play" class="btn-primary">
+            <span class="btn-icon">▶</span> ابدأ اللعب
+          </button>
+          <button id="btn-continue" class="btn-secondary" hidden>متابعة التقدم</button>
+        </div>
+        <div class="title-controls">
+          <div class="ctrl-title">أزرار التحكم</div>
+          <div class="ctrl-grid">
+            <div><kbd>W A S D</kbd> حركة / قيادة</div>
+            <div><kbd>E</kbd> ركوب / نزول</div>
+            <div><kbd>SHIFT</kbd> ركض / نيترو</div>
+            <div><kbd>SPACE</kbd> فرامل يد / قفز</div>
+            <div><kbd>الماوس</kbd> تدوير الكاميرا</div>
+            <div><kbd>F</kbd> إطلاق النار</div>
+            <div><kbd>R</kbd> تبديل الراديو</div>
+            <div><kbd>C</kbd> زاوية الكاميرا</div>
+            <div><kbd>TAB</kbd> تبديل الشخصية</div>
+            <div><kbd>T</kbd> تغيير الوقت</div>
+            <div><kbd>Y</kbd> تغيير الطقس</div>
+            <div><kbd>1 / 2</kbd> تبديل السلاح</div>
+            <div><kbd>M</kbd> كتم الصوت</div>
+            <div><kbd>ESC</kbd> القائمة</div>
+          </div>
+        </div>
+        <div class="title-footer">مستوحى من أجواء GTA 6 · مبني بالكامل بـ Three.js · إصدار تجريبي</div>
+      </div>
+    </div>
+
+    <!-- ============ LOADING OVERLAY ============ -->
+    <div id="loading-screen" class="screen active">
+      <div class="loader-box">
+        <div class="loader-logo">VICE <span>HORIZON</span></div>
+        <div class="loader-bar"><div id="loader-fill"></div></div>
+        <div id="loader-text">جاري بناء مدينة ليونيدا...</div>
+      </div>
+    </div>
+
+    <!-- ============ IN-GAME HUD ============ -->
+    <div id="hud" class="hidden">
+      <!-- Radar -->
+      <div id="radar-wrap">
+        <canvas id="radar" width="220" height="220"></canvas>
+        <div class="radar-ring"></div>
+        <div id="radar-zone">OCEAN BEACH</div>
+      </div>
+
+      <!-- Wanted Stars -->
+      <div id="wanted-wrap">
+        <div id="wanted-stars"></div>
+        <div id="wanted-label">مطلوب</div>
+      </div>
+
+      <!-- Top mission banner -->
+      <div id="mission-banner" class="hidden">
+        <div class="mission-tag">المهمة الحالية</div>
+        <div id="mission-title"></div>
+        <div id="mission-desc"></div>
+        <div id="mission-extra"></div>
+      </div>
+
+      <!-- Cash & Stats -->
+      <div id="stats-panel">
+        <div id="cash-display"><span class="cash-sign">$</span><span id="cash-value">0</span></div>
+        <div class="bar-row"><span class="bar-label">صحة</span><div class="bar-track"><div id="health-fill" class="bar-fill health"></div></div></div>
+        <div class="bar-row"><span class="bar-label">درع</span><div class="bar-track"><div id="armor-fill" class="bar-fill armor"></div></div></div>
+        <div id="character-name">LUCIA</div>
+      </div>
+
+      <!-- Speedometer (driving) -->
+      <div id="speedo" class="hidden">
+        <canvas id="speedo-canvas" width="220" height="220"></canvas>
+        <div id="speedo-info">
+          <div id="car-name">—</div>
+          <div id="radio-label">RADIO OFF</div>
+        </div>
+      </div>
+
+      <!-- Bottom center prompt -->
+      <div id="prompt" class="hidden"></div>
+      <!-- Toasts -->
+      <div id="toasts"></div>
+      <!-- Crosshair -->
+      <div id="crosshair" class="hidden"></div>
+      <!-- Cinematic bars -->
+      <div id="cine-top" class="cine-bar"></div>
+      <div id="cine-bottom" class="cine-bar"></div>
+      <!-- Time/weather badge -->
+      <div id="time-badge"><span id="clock">18:30</span> · <span id="time-name">غروب</span> · <span id="weather-name">صافٍ</span></div>
+      <!-- Weapon & ammo -->
+      <div id="ammo-box"><span id="ammo-name">مسدس</span><span id="ammo-count">∞</span></div>
+      <!-- FPS counter -->
+      <div id="fps-badge" class="hidden">60 FPS</div>
+      <!-- Mission complete overlay -->
+      <div id="mission-complete" class="hidden">
+        <div class="mc-kicker">MISSION PASSED</div>
+        <div id="mc-title"></div>
+        <div id="mc-reward"></div>
+      </div>
+    </div>
+
+    <!-- ============ PAUSE MENU ============ -->
+    <div id="pause-screen" class="screen">
+      <div class="menu-panel">
+        <div class="menu-head">
+          <div class="menu-logo">VICE <span>HORIZON</span></div>
+          <div class="menu-sub">قائمة الإيقاف</div>
+        </div>
+        <div class="menu-body">
+          <button id="btn-resume" class="menu-btn primary">متابعة اللعب</button>
+          <div class="setting-row">
+            <label for="time-slider">وقت اليوم</label>
+            <input id="time-slider" type="range" min="0" max="24" step="0.1" value="18.5" />
+            <span id="time-slider-val">18:30</span>
+          </div>
+          <div class="setting-row">
+            <label for="vol-slider">مستوى الصوت</label>
+            <input id="vol-slider" type="range" min="0" max="1" step="0.05" value="0.7" />
+            <span id="vol-slider-val">70%</span>
+          </div>
+          <div class="setting-row">
+            <label for="quality-select">جودة الرسوم</label>
+            <select id="quality-select">
+              <option value="high">عالية (ظلال + نيون)</option>
+              <option value="medium">متوسطة</option>
+              <option value="low">أداء سريع</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <label for="cam-sens-slider">حساسية الكاميرا</label>
+            <input id="cam-sens-slider" type="range" min="0.3" max="2.5" step="0.1" value="1" />
+            <span id="cam-sens-val">1.0</span>
+          </div>
+          <div class="setting-row">
+            <label for="weather-select">الطقس</label>
+            <select id="weather-select">
+              <option value="clear">صافٍ</option>
+              <option value="clouds">غائم جزئياً</option>
+              <option value="fog">ضباب ساحلي</option>
+              <option value="rain">مطر</option>
+              <option value="storm">عاصفة رعدية</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <label for="render-scale">دقة العرض</label>
+            <select id="render-scale">
+              <option value="1">100%</option>
+              <option value="0.75">75%</option>
+              <option value="0.55">55% · أداء</option>
+            </select>
+          </div>
+          <div class="setting-row checkbox-row">
+            <label for="fps-toggle">إظهار عدّاد FPS</label>
+            <input id="fps-toggle" type="checkbox" />
+          </div>
+          <button id="btn-reset" class="menu-btn danger">إعادة تعيين التقدم</button>
+          <div class="menu-help">
+            <b>نصائح:</b> اضغط <kbd>E</kbd> قرب أي سيارة لركوبها · <kbd>SPACE</kbd> أثناء القيادة للانجراف (Drift) · <kbd>SHIFT</kbd> للنيترو · اهرب من الشرطة بالاختباء في الشوارع الجانبية.
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ TOUCH CONTROLS ============ -->
+    <div id="touch-controls" class="hidden">
+      <div id="touch-stick"><div id="touch-knob"></div></div>
+      <div id="touch-buttons">
+        <button data-key="KeyE" class="tbtn big">E</button>
+        <button data-key="Space" class="tbtn">SPACE</button>
+        <button data-key="ShiftLeft" class="tbtn">NITRO</button>
+        <button data-key="KeyF" class="tbtn">FIRE</button>
+        <button data-key="Digit2" class="tbtn">SMG</button>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
